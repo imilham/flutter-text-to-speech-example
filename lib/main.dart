@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 void main() {
@@ -31,14 +32,14 @@ class SpeechFormScreen extends StatefulWidget {
 class _SpeechFormScreenState extends State<SpeechFormScreen> {
   final SpeechToText _speechToText = SpeechToText();
   bool _speechEnabled = false;
+  String _lastStatus = '';
+  String _lastError = '';
   
-  // 3 Controllers for the fields
-  final TextEditingController _desc1Controller = TextEditingController();
-  final TextEditingController _desc2Controller = TextEditingController();
-  final TextEditingController _desc3Controller = TextEditingController();
+  final TextEditingController _controller1 = TextEditingController();
+  final TextEditingController _controller2 = TextEditingController();
+  final TextEditingController _controller3 = TextEditingController();
 
-  // Track which field is currently listening
-  int? _currentlyListeningIndex;
+  int? _activeFieldIndex;
 
   @override
   void initState() {
@@ -47,61 +48,87 @@ class _SpeechFormScreenState extends State<SpeechFormScreen> {
   }
 
   /// This has to happen only once per app
-  void _initSpeech() async {
-    _speechEnabled = await _speechToText.initialize(
-      onError: (errorNotification) => print('Error: $errorNotification'),
-      onStatus: (status) => print('Status: $status'),
-    );
+  Future<void> _initSpeech() async {
+    try {
+      _speechEnabled = await _speechToText.initialize(
+        debugLogging: true,
+        onStatus: (status) {
+          debugPrint('Speech Status: $status');
+          setState(() {
+            _lastStatus = status;
+          });
+        },
+        onError: (errorNotification) {
+          debugPrint('Speech Error: ${errorNotification.errorMsg}');
+          setState(() {
+            _lastError = errorNotification.errorMsg;
+          });
+        },
+      );
+      debugPrint('Speech Enabled: $_speechEnabled');
+    } catch (e) {
+      debugPrint('Speech Init Exception: $e');
+      _speechEnabled = false;
+    }
     setState(() {});
   }
 
-  /// Each time to start a speech recognition session
+  /// Start listening and update the specific controller
   void _startListening(int index, TextEditingController controller) async {
     if (!_speechEnabled) {
-      print('Speech not enabled');
-      return;
+      debugPrint('Speech not enabled, attempting to initialize...');
+      await _initSpeech();
     }
 
-    // If already listening to another field, stop it first
-    if (_speechToText.isListening) {
-      await _speechToText.stop();
+    if (_speechEnabled) {
+      setState(() {
+        _activeFieldIndex = index;
+        _lastError = '';
+      });
+
+      await _speechToText.listen(
+        onResult: (SpeechRecognitionResult result) {
+          setState(() {
+            // Update the text field with recognized words
+            controller.text = result.recognizedWords;
+            // Keep cursor at the end
+            controller.selection = TextSelection.fromPosition(
+              TextPosition(offset: controller.text.length),
+            );
+          });
+        },
+        listenFor: const Duration(seconds: 30),
+        pauseFor: const Duration(seconds: 5),
+        partialResults: true,
+        cancelOnError: true,
+        listenMode: ListenMode.dictation,
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Speech recognition not available. Check permissions.')),
+      );
     }
-
-    setState(() {
-      _currentlyListeningIndex = index;
-    });
-
-    await _speechToText.listen(
-      onResult: (result) {
-        setState(() {
-          controller.text = result.recognizedWords;
-        });
-      },
-    );
   }
 
-  /// Manually stop the active speech recognition session
+  /// Stop the active listening session
   void _stopListening() async {
     await _speechToText.stop();
     setState(() {
-      _currentlyListeningIndex = null;
+      _activeFieldIndex = null;
     });
   }
 
   @override
   void dispose() {
-    _desc1Controller.dispose();
-    _desc2Controller.dispose();
-    _desc3Controller.dispose();
+    _controller1.dispose();
+    _controller2.dispose();
+    _controller3.dispose();
     super.dispose();
   }
 
-  Widget _buildSpeechField({
-    required int index,
-    required String label,
-    required TextEditingController controller,
-  }) {
-    bool isListening = _currentlyListeningIndex == index && _speechToText.isListening;
+  Widget _buildField(int index, String label, TextEditingController controller) {
+    bool isActive = _activeFieldIndex == index;
+    bool isListening = isActive && _speechToText.isListening;
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8.0),
@@ -111,19 +138,16 @@ class _SpeechFormScreenState extends State<SpeechFormScreen> {
         decoration: InputDecoration(
           labelText: label,
           border: const OutlineInputBorder(),
-          suffixIcon: IconButton(
-            icon: Icon(
-              isListening ? Icons.mic : Icons.mic_none,
-              color: isListening ? Colors.red : null,
+          suffixIcon: GestureDetector(
+            onLongPressStart: (_) => _startListening(index, controller),
+            onLongPressEnd: (_) => _stopListening(),
+            child: Icon(
+              isActive ? Icons.mic : Icons.mic_none,
+              color: isActive ? Colors.red : Colors.blue,
+              size: 30,
             ),
-            onPressed: () {
-              if (isListening) {
-                _stopListening();
-              } else {
-                _startListening(index, controller);
-              }
-            },
           ),
+          helperText: isActive ? 'Listening...' : 'Hold mic to speak',
         ),
       ),
     );
@@ -133,42 +157,62 @@ class _SpeechFormScreenState extends State<SpeechFormScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Voice Description Form'),
+        title: const Text('Voice Form'),
         backgroundColor: Theme.of(context).colorScheme.primaryContainer,
       ),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16.0),
+        padding: const EdgeInsets.all(20.0),
         child: Column(
           children: [
-            const Text(
-              'Tap the microphone to start speaking for each field',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-            ),
+            _buildField(1, 'Description 1', _controller1),
+            _buildField(2, 'Description 2', _controller2),
+            _buildField(3, 'Description 3', _controller3),
+            
             const SizedBox(height: 20),
-            _buildSpeechField(
-              index: 1,
-              label: 'Description 1',
-              controller: _desc1Controller,
-            ),
-            _buildSpeechField(
-              index: 2,
-              label: 'Description 2',
-              controller: _desc2Controller,
-            ),
-            _buildSpeechField(
-              index: 3,
-              label: 'Description 3',
-              controller: _desc3Controller,
-            ),
-            const SizedBox(height: 20),
+            
+            // Status Indicator
+            if (_activeFieldIndex != null && _speechToText.isListening)
+              Card(
+                color: Colors.red.shade50,
+                child: Padding(
+                  padding: const EdgeInsets.all(12.0),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.record_voice_over, color: Colors.red),
+                      const SizedBox(width: 10),
+                      Text(
+                        'Recording field $_activeFieldIndex...',
+                        style: const TextStyle(color: Colors.red, fontWeight: FontWeight.bold),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+            if (_lastError.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Text('Error: $_lastError', style: const TextStyle(color: Colors.red)),
+              ),
+            
+            if (_lastStatus.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Text('Status: $_lastStatus', style: const TextStyle(color: Colors.grey)),
+              ),
+
+            const SizedBox(height: 30),
+            
             ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                minimumSize: const Size.fromHeight(50),
+              ),
               onPressed: () {
-                // Handle form submission
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Form Submitted')),
+                  const SnackBar(content: Text('Form Submitted Successfully')),
                 );
               },
-              child: const Text('Submit'),
+              child: const Text('SUBMIT'),
             ),
           ],
         ),
@@ -176,4 +220,3 @@ class _SpeechFormScreenState extends State<SpeechFormScreen> {
     );
   }
 }
-
