@@ -81,12 +81,14 @@ class SpeechController extends ChangeNotifier {
           // Monitor if level changes from -2.0. If it doesn't, mic is hardware locked.
           if (level > 0) debugPrint('[Sound Level]: $level');
         },
-        listenFor: const Duration(seconds: 30),
-        pauseFor: const Duration(seconds: 5),
-        partialResults: true,
-        cancelOnError: false, 
-        listenMode: ListenMode.dictation,
-        localeId: _currentLocaleId,
+        listenOptions: SpeechListenOptions(
+          listenFor: const Duration(seconds: 30),
+          pauseFor: const Duration(seconds: 5),
+          partialResults: true,
+          cancelOnError: false,
+          listenMode: ListenMode.dictation,
+          localeId: _currentLocaleId,
+        ),
       );
     } else {
        _lastError = 'Microphone not available. Check Android Permissions.';
